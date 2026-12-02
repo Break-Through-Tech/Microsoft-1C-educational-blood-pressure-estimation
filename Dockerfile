@@ -26,6 +26,8 @@ ENV PYTHONUNBUFFERED=1 \
 # The app dir must be owned by `app` (WORKDIR alone would make it root-owned): at startup the results
 # bundle creates results/ and artifacts/ here, which aren't in git.
 RUN useradd --create-home --uid 1000 app && install -d -o app -g app /home/app/app
+# LightGBM's wheel links against the system OpenMP runtime, which the slim image doesn't ship
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 WORKDIR /home/app/app
 
 COPY --chown=app requirements-app.txt ./
