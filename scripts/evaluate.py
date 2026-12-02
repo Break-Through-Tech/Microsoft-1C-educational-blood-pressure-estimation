@@ -3,7 +3,9 @@
     python scripts/evaluate.py [--n-samples 200]
 
 For each ModelSpec in src/registry.py:
-  * a model with fit() is trained on the train split and saved to its artifact path;
+  * a model with fit() is trained on the train split (at most `train_windows_per_recording` windows per
+    recording, if the model sets it) and saved to its artifact path; feature models read their features
+    from a per-feature-set cache in data/cache/ (src/features.py), built on first use;
   * a pretrained model (no fit()) is loaded from its artifact and only evaluated if data/splits.json
     was verified to reproduce the split it was trained on (otherwise its test set could contain its
     own training recordings).
@@ -27,8 +29,9 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from src.features import cached_features                                        # noqa: E402
 from src.paths import Paths                                                     # noqa: E402
-from src.preprocess import features_matrix, load_dataset, read_raw_window       # noqa: E402
+from src.preprocess import _cache_files, load_dataset, read_raw_window          # noqa: E402
 from src.registry import (MODEL_SPECS, SELECTION_RULE, compute_bands, error_metrics,  # noqa: E402
                           predict_windows, residuals_frame)
 from src.split import load_splits, make_splits, split_indices                   # noqa: E402
@@ -64,17 +67,34 @@ def get_splits(paths: Paths, subject_ids: np.ndarray) -> dict:
     return make_splits(paths)
 
 
-def fit_or_load(spec, paths, X, y, idx, split_verified):
+def cap_per_recording(idx: np.ndarray, subject_ids: np.ndarray, k: int | None, seed: int = 42) -> np.ndarray:
+    """At most k randomly chosen windows per recording (all of them if k is None), in dataset order."""
+    if k is None:
+        return idx
+    rng = np.random.default_rng(seed)
+    keep = []
+    for sid in np.unique(subject_ids[idx]):
+        own = idx[subject_ids[idx] == sid]
+        keep.append(own if len(own) <= k else rng.choice(own, size=k, replace=False))
+    return np.sort(np.concatenate(keep))
+
+
+def fit_or_load(spec, paths, X, y, idx, split_verified, subject_ids, features=None):
+    """features: the model's feature matrix for every window (feature models only)."""
     model_cls, artifact = spec.cls, spec.artifact_path(paths)
     if hasattr(model_cls, "fit"):
         model = model_cls()
-        train_X = (features_matrix(WindowSubset(X, idx["train"])[:]) if model.input_kind == "features"
-                   else WindowSubset(X, idx["train"]))
-        print(f"[{spec.name}] fitting on train split ({len(idx['train']):,} windows)")
-        model.fit(train_X, y[idx["train"]])
+        train = cap_per_recording(idx["train"], subject_ids, getattr(model_cls, "train_windows_per_recording", None))
+        train_X = features[train] if features is not None else WindowSubset(X, train)
+        print(f"[{spec.name}] fitting on train split ({len(train):,} of {len(idx['train']):,} windows)")
+        t1 = time.time()
+        model.fit(train_X, y[train])
+        print(f"[{spec.name}] fitted in {time.time() - t1:.0f} s")
         if hasattr(model, "save"):
             model.save(artifact)
-        return model, "fitted on train split"
+        how = "fitted on train split" + ("" if len(train) == len(idx["train"]) else
+                                         f" (at most {model_cls.train_windows_per_recording} windows per recording)")
+        return model, how
     if not artifact.exists():
         print(f"[{spec.name}] SKIPPED: artifact {artifact} not found")
         return None, None
@@ -105,6 +125,7 @@ def main() -> None:
     paths = Paths()
     t0 = time.time()
     X, subject_ids, y, meta = load_dataset(paths, return_meta=True)
+    x_path, _ = _cache_files(paths.cache_dir)
     splits = get_splits(paths, subject_ids)
     idx = split_indices(subject_ids, splits)
     split_verified = bool(splits.get("verification", {}).get("match"))
@@ -112,15 +133,20 @@ def main() -> None:
           + f"; split verified: {split_verified}")
 
     metric_rows, residual_frames, provenance, predictions = [], [], {}, {}
+    feature_cache = {}
     for spec in MODEL_SPECS:
-        model, how = fit_or_load(spec, paths, X, y, idx, split_verified)
+        fset = getattr(spec.cls, "feature_set", None)
+        if fset and fset not in feature_cache:
+            feature_cache[fset] = cached_features(fset, x_path, paths.cache_dir)
+        F = feature_cache.get(fset)
+        model, how = fit_or_load(spec, paths, X, y, idx, split_verified, subject_ids, F)
         if model is None:
             continue
         provenance[spec.name] = {"how": how, "artifact": str(spec.artifact_path(paths).relative_to(paths.root)),
                                  "is_baseline": model.is_baseline, "input_kind": model.input_kind}
         for split in ("validation", "test"):
             t1 = time.time()
-            pred = predict_windows(model, X, idx[split])
+            pred = model.predict(F[idx[split]]) if F is not None else predict_windows(model, X, idx[split])
             true = y[idx[split]]
             predictions[(spec.name, split)] = pred
             residual_frames.append(residuals_frame(spec.name, split, subject_ids[idx[split]], pred, true))

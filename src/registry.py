@@ -19,8 +19,8 @@ import pandas as pd
 from .models.base import BPModel
 from .models.baseline import MeanBaseline
 from .models.resnet import ResNetBP
+from .models.team import TEAM_FEATURE_MODELS
 from .paths import Paths
-from .preprocess import features_matrix
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,7 @@ class ModelSpec:
 
 MODEL_SPECS: list[ModelSpec] = [
     ModelSpec(ResNetBP, "resnet/resnet_bp_v3.pt"),
+    *[ModelSpec(cls, f"{cls.name}/model.joblib") for cls in TEAM_FEATURE_MODELS],
     ModelSpec(MeanBaseline, "baseline/mean_baseline.json"),
 ]
 
@@ -53,7 +54,7 @@ DEMO_SELECTION_RULE = "demo mode: placeholder model, nothing was selected"
 
 def prepare_inputs(model: BPModel, X: np.ndarray) -> np.ndarray:
     """Standard windows -> what this model's predict() expects."""
-    return features_matrix(X) if model.input_kind == "features" else np.asarray(X, dtype=np.float32)
+    return model.featurize(X) if model.input_kind == "features" else np.asarray(X, dtype=np.float32)
 
 
 def predict_windows(model: BPModel, X: np.ndarray, idx: np.ndarray | None = None, chunk: int = 8192) -> np.ndarray:

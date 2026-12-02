@@ -101,6 +101,11 @@ export default function AboutPage() {
           Models trained on a different split are added only after they're retrained on this app's split, so every
           model is scored on recordings none of them have seen.
         </p>
+        <p className="text-sm text-muted-foreground">
+          Teammates' feature-based models (random forests, AdaBoost, LightGBM) keep their original settings but
+          read the app's input: five seconds of cleaned PPG. Features they computed from ECG or the raw signal are left
+          out, so their scores here differ from the ones in their own notebooks.
+        </p>
       </Section>
 
       <Section id="limits-h" title="Limitations">

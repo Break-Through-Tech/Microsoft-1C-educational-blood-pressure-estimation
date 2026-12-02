@@ -129,7 +129,7 @@ export default function HomePage() {
           medical device.
         </p>
         <p className="mt-6 inline-block rounded-[4px] border border-rule bg-surface px-4 py-2 text-sm text-muted-foreground">
-          Preview — more team models coming soon
+          Preview — team models compared on the same recordings
         </p>
       </header>
 

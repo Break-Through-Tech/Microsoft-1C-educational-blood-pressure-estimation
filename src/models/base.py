@@ -14,7 +14,7 @@ class BPModel(ABC):
     """A model that maps standard inputs to [SBP, DBP] in mmHg.
 
     input_kind "waveform": predict() gets cleaned windows, shape (n, 1, 625) (see preprocess.py).
-    input_kind "features": predict() gets preprocess.features_matrix(windows), shape (n, n_features).
+    input_kind "features": predict() gets self.featurize(windows), shape (n, n_features).
 
     Optional: a model with fit(X, y) and save(path) is trained on the train split by
     scripts/evaluate.py before it is evaluated.
@@ -33,6 +33,11 @@ class BPModel(ABC):
     def explain(self, X: np.ndarray) -> dict:
         """What drove the prediction. Models without an explanation return method "none"."""
         return {"method": "none"}
+
+    def featurize(self, X: np.ndarray) -> np.ndarray:
+        """Standard windows -> this model's feature matrix (input_kind "features" only)."""
+        from ..preprocess import features_matrix
+        return features_matrix(X)
 
     @classmethod
     @abstractmethod

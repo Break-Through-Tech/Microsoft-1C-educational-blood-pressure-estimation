@@ -36,6 +36,12 @@ complete, honest, reproducible end-to-end prototype, not on clinical accuracy.
 ## Model interface
 - `BPModel`: `name`, `input_kind` (`"waveform"` | `"features"`), `predict(X) -> (n, 2)` mmHg,
   `explain(X) -> dict`, `load(path)`
+- `input_kind == "features"` models also implement `featurize(X)`; teammates' feature sets live in
+  `src/features.py` (re-implemented on the standard input: no ECG, no raw PPG, no NeuroKit at runtime).
+- Teammates' models (`src/models/team.py`: Charis RF + AdaBoost, Katherine LightGBM, Zarwah RF) keep
+  their settings and are retrained by `evaluate.py` on `data/splits.json`. Their artifacts are joblib
+  pickles (team-trusted files only). Keep each small: the deployed app has 512 MB of RAM.
+- Not added, too costly: Sophia's SVR and Emily's Keras ResNet.
 - PyTorch models run on CPU in the app, `model.eval()` under `torch.inference_mode()`.
 - Claire's `.pt` files are dicts (`model` state_dict, `y_mean`, `y_std`, `config`, `history`).
   - Output is standardized: mmHg = `out * y_std + y_mean`.

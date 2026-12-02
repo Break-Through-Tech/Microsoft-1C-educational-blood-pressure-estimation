@@ -35,6 +35,10 @@ RESULT_FILES = [
     "results/residuals.csv",
     "data/test_samples.npz",
 ]
+# teammates' retrained models (src/models/team.py): packed and installed when present, never required,
+# so a bundle made before they existed still works
+OPTIONAL_FILES = [f"artifacts/{name}/model.joblib" for name in
+                  ("rf_charis", "adaboost_charis", "lgbm_katherine", "rf_zarwah")]
 MAX_BUNDLE_BYTES = 200 * 1024 * 1024
 DEFAULT_BUNDLE = "results-bundle.zip"
 
@@ -53,7 +57,7 @@ def pack(root: Path, out: Path) -> str:
     if missing:
         raise FileNotFoundError("missing result files (run scripts/evaluate.py first): " + ", ".join(missing))
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        for f in RESULT_FILES:
+        for f in RESULT_FILES + [f for f in OPTIONAL_FILES if (root / f).is_file()]:
             z.write(root / f, arcname=f)
     return hashlib.sha256(out.read_bytes()).hexdigest()
 
@@ -95,7 +99,7 @@ def install(data: bytes, root: Path, sha256: str | None = None) -> list[str]:
         absent = [f for f in RESULT_FILES if f not in names]
         if absent:
             raise ValueError("bundle is missing: " + ", ".join(absent))
-        for f in RESULT_FILES:                       # fixed paths: no zip-slip, no surprise files
+        for f in RESULT_FILES + [f for f in OPTIONAL_FILES if f in names]:   # fixed paths: no zip-slip
             dest = root / f
             dest.parent.mkdir(parents=True, exist_ok=True)
             tmp = dest.with_name(dest.name + ".part")
