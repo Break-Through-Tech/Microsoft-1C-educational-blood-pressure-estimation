@@ -68,7 +68,7 @@ BASELINE_CONFIG = {"use_gap": False, "kernel": 3, "input_channels": ["ppg"]}
 
 class ResNetBP(BPModel):
     name = "resnet_v3"
-    display_name = "1D ResNet (v3, PPG)"
+    display_name = "1D ResNet (PPG)"
     input_kind = "waveform"
 
     def __init__(self, net: PPGResNet, y_mean: np.ndarray, y_std: np.ndarray, config: dict, source: str = ""):

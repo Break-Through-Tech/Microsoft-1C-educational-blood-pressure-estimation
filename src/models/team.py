@@ -141,7 +141,7 @@ def _imputed(est):
 
 class ZarwahRandomForest(FeatureModel):
     name = "rf_zarwah"
-    display_name = "Random Forest (Zarwah)"
+    display_name = "Random Forest (12 features)"
     feature_set = "zarwah"
     trained_by = "Zarwah"
     source = "origin/zarwah, train_random_forest.py; results in RF-zarwah/ on main"
@@ -157,7 +157,7 @@ class ZarwahRandomForest(FeatureModel):
 
 class CharisRandomForest(FeatureModel):
     name = "rf_charis"
-    display_name = "Random Forest (Charis)"
+    display_name = "Random Forest (30 features)"
     feature_set = "charis"
     trained_by = "Charis"
     source = "origin/charis, notebooks/experiments/rf_ensemble; results in Charis-results/RandomForest"
@@ -175,7 +175,7 @@ class CharisRandomForest(FeatureModel):
 
 class CharisAdaBoost(FeatureModel):
     name = "adaboost_charis"
-    display_name = "AdaBoost (Charis)"
+    display_name = "AdaBoost"
     feature_set = "charis"
     trained_by = "Charis"
     source = "origin/charis, notebooks/experiments/rf_ensemble; results in Charis-results/AdaBoost"
@@ -192,7 +192,7 @@ class CharisAdaBoost(FeatureModel):
 
 class KatherineLightGBM(FeatureModel):
     name = "lgbm_katherine"
-    display_name = "LightGBM (Katherine)"
+    display_name = "LightGBM"
     feature_set = "katherine"
     trained_by = "Katherine"
     source = "origin/katherine, notebooks/Cuffless.ipynb; results in Katherine-LightGBM/ on main"
