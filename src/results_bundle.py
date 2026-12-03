@@ -38,7 +38,7 @@ RESULT_FILES = [
 # teammates' retrained models (src/models/team.py): packed and installed when present, never required,
 # so a bundle made before they existed still works
 OPTIONAL_FILES = [f"artifacts/{name}/model.joblib" for name in
-                  ("rf_charis", "adaboost_charis", "lgbm_katherine", "rf_zarwah")]
+                  ("rf_charis", "adaboost_charis", "lgbm_katherine", "rf_zarwah", "svr_sophia")]
 MAX_BUNDLE_BYTES = 200 * 1024 * 1024
 DEFAULT_BUNDLE = "results-bundle.zip"
 

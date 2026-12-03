@@ -5,7 +5,8 @@ divided by its max |value|; see preprocess.py) and returns a dict in the order o
 Missing values (e.g. fewer than two beats) are NaN; each model's pipeline imputes them.
 
 What changed from the originals, and why (the app's standard input is PPG only, already cleaned):
-  * ECG and ECG-to-PPG features are dropped (Katherine's LightGBM, Charis's RF / AdaBoost).
+  * ECG and ECG-to-PPG features are dropped (Katherine's LightGBM, Charis's RF / AdaBoost; Sophia's SVR
+    was PPG only already).
   * "raw" PPG statistics are dropped: the raw signal is not part of the standard input (Charis).
   * NeuroKit2 is not in the app runtime, so its calls are replaced by scipy equivalents: peaks come from
     find_peaks, signal quality is a template-match correlation.
@@ -143,6 +144,98 @@ def charis_features(window: np.ndarray) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Sophia: SVR, 44 PPG features (origin/sophia, notebooks/features.py). Her window was NeuroKit-cleaned
+# (nk.ppg_process); here it is the standard window, peaks come from _peaks, and nk.signal_zerocrossings /
+# nk.entropy_shannon(symbolize=10) are re-implemented below.
+# ---------------------------------------------------------------------------
+
+_STATS10 = ("mean", "median", "std", "var", "iqr", "skew", "kurtosis", "shannon_entropy", "tkeo_var", "zcr")
+SOPHIA_NAMES = (("ppg_hr_bpm", "ppg_interval_std", "ppg_amplitude_mean", "ppg_amplitude_std", "ppg_pulse_width_mean",
+                 "ppg_pulse_area_mean", "ppg_apg_ba_ratio",
+                 "ppg_dia_sys_ratio", "ppg_notch_sys_ratio", "t_foot_to_sys", "t_foot_to_notch", "t_foot_to_dia",
+                 "t_sys_to_dia", "n_pulses_with_notch")
+                + tuple(f"{p}_stat_{s}" for p in ("ppg", "vpg", "apg") for s in _STATS10))
+
+
+def _zerocrossings(x: np.ndarray, direction: str = "both") -> np.ndarray:
+    """Same as nk.signal_zerocrossings: indices where the sign changes."""
+    d = np.diff(np.sign(x))
+    if direction == "up":
+        return np.nonzero(d > 0)[0]
+    if direction == "down":
+        return np.nonzero(d < 0)[0]
+    return np.nonzero(d != 0)[0]
+
+
+def _shannon_entropy_10bins(x: np.ndarray) -> float:
+    """nk.entropy_shannon(x, symbolize=10): Shannon entropy (bits) of x cut into 10 equal-width bins."""
+    if np.ptp(x) == 0:
+        return 0.0
+    counts, _ = np.histogram(x, bins=10)
+    p = counts[counts > 0] / len(x)
+    return float(-(p * np.log2(p)).sum())
+
+
+def _stats10(x: np.ndarray, prefix: str) -> dict:
+    tkeo = x[1:-1] ** 2 - x[:-2] * x[2:]
+    return {f"{prefix}_mean": x.mean(), f"{prefix}_median": np.median(x), f"{prefix}_std": x.std(),
+            f"{prefix}_var": x.var(), f"{prefix}_iqr": iqr(x), f"{prefix}_skew": skew(x),
+            f"{prefix}_kurtosis": kurtosis(x), f"{prefix}_shannon_entropy": _shannon_entropy_10bins(x),
+            f"{prefix}_tkeo_var": np.var(tkeo), f"{prefix}_zcr": len(_zerocrossings(x - x.mean())) / (len(x) / FS)}
+
+
+def _sophia_fiducial(w: np.ndarray, vpg: np.ndarray, peaks: np.ndarray) -> dict:
+    """Her extract_ppg_fiducial_features: dicrotic notch = first upward VPG zero crossing after the systolic
+    peak, diastolic peak = the next downward one; averaged over the beats where both are found."""
+    rows = []
+    for i in range(1, len(peaks) - 1):
+        foot = peaks[i - 1] + np.argmin(w[peaks[i - 1]:peaks[i] + 1])
+        next_foot = peaks[i] + np.argmin(w[peaks[i]:peaks[i + 1] + 1])
+        vseg = vpg[peaks[i]:next_foot + 1]
+        up = _zerocrossings(vseg, "up")
+        if not len(up):
+            continue
+        down = _zerocrossings(vseg[up[0]:], "down")
+        if not len(down):
+            continue
+        notch, dia = peaks[i] + up[0], peaks[i] + up[0] + down[0]
+        sys_amp = w[peaks[i]] - w[foot]
+        if sys_amp <= 0:
+            continue
+        rows.append(((w[dia] - w[foot]) / sys_amp, (w[notch] - w[foot]) / sys_amp, (peaks[i] - foot) / FS,
+                     (notch - foot) / FS, (dia - foot) / FS, (dia - peaks[i]) / FS))
+    keys = ("ppg_dia_sys_ratio", "ppg_notch_sys_ratio", "t_foot_to_sys", "t_foot_to_notch", "t_foot_to_dia",
+            "t_sys_to_dia")
+    if not rows:
+        return {**dict.fromkeys(keys, NAN), "n_pulses_with_notch": NAN}
+    return {**dict(zip(keys, np.mean(rows, axis=0))), "n_pulses_with_notch": len(rows)}
+
+
+def sophia_features(window: np.ndarray) -> dict:
+    w = np.asarray(window, dtype=float).ravel()
+    vpg = np.gradient(w)                       # per sample, as in her code (np.gradient without spacing)
+    apg = np.gradient(vpg)
+    out = {**_stats10(w, "ppg_stat"), **_stats10(vpg, "vpg_stat"), **_stats10(apg, "apg_stat"),
+           "ppg_apg_ba_ratio": apg.min() / apg.max() if apg.max() != 0 else NAN}
+
+    peaks = _peaks(w)
+    for k in ("ppg_hr_bpm", "ppg_interval_std", "ppg_amplitude_mean", "ppg_amplitude_std", "ppg_pulse_width_mean",
+              "ppg_pulse_area_mean"):
+        out[k] = NAN
+    if len(peaks) >= 2:
+        ibi = np.diff(peaks) / FS
+        pulses = [w[peaks[i]:peaks[i + 1]] for i in range(len(peaks) - 1)]     # her slice excludes the next peak
+        amps = np.array([w[peaks[i]] - p.min() for i, p in enumerate(pulses)])
+        widths = [(p > (w[peaks[i]] + p.min()) / 2).sum() / FS for i, p in enumerate(pulses)]
+        areas = [np.trapezoid(p) / FS for p in pulses]
+        out.update(ppg_hr_bpm=60 / ibi.mean(), ppg_interval_std=ibi.std(), ppg_amplitude_mean=amps.mean(),
+                   ppg_amplitude_std=amps.std(), ppg_pulse_width_mean=np.mean(widths),
+                   ppg_pulse_area_mean=np.mean(areas))
+    out.update(_sophia_fiducial(w, vpg, peaks))                                # NaN with fewer than 3 peaks
+    return {k: float(out[k]) for k in SOPHIA_NAMES}
+
+
+# ---------------------------------------------------------------------------
 # Registry of feature sets + batch extraction with an on-disk cache
 # ---------------------------------------------------------------------------
 
@@ -150,6 +243,7 @@ FEATURE_SETS = {
     "zarwah": (zarwah_features, ZARWAH_NAMES),
     "katherine": (katherine_features, KATHERINE_NAMES),
     "charis": (charis_features, CHARIS_NAMES),
+    "sophia": (sophia_features, SOPHIA_NAMES),
 }
 # bump when a feature definition changes, so stale caches are rebuilt
 FEATURES_VERSION = "f1"

@@ -76,7 +76,7 @@ at startup from a private URL instead. Pack them into one zip:
 | File in the zip | Size | What it is |
 |---|---|---|
 | `artifacts/resnet/resnet_bp_v3.pt` | 1.2 MB | ResNet checkpoint |
-| `artifacts/{rf_charis,adaboost_charis,lgbm_katherine,rf_zarwah}/model.joblib` | ~15 MB total | Teammates' retrained models (optional) |
+| `artifacts/{rf_charis,adaboost_charis,lgbm_katherine,rf_zarwah,svr_sophia}/model.joblib` | ~20 MB total | Teammates' retrained models (optional) |
 | `artifacts/baseline/mean_baseline.json` | 1 KB | Mean baseline |
 | `results/best_model.json` | 2 KB | Which model is primary, and why |
 | `results/metrics.csv` | 1 KB | MAE / RMSE per model and split |

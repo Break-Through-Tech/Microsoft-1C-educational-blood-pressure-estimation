@@ -14,9 +14,13 @@ from typing import ClassVar
 
 import joblib
 import numpy as np
+from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.ensemble import AdaBoostRegressor, RandomForestRegressor
 from sklearn.impute import SimpleImputer
+from sklearn.inspection import permutation_importance
 from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVR
 from sklearn.tree import DecisionTreeRegressor
 
 from ..features import compute_features, feature_names
@@ -105,13 +109,14 @@ class FeatureModel(BPModel):
             return {"method": "none"}
         return {
             "method": self.importance_method,
-            "description": "global importance learned in training (the same for every recording), "
-                           "normalized to sum to 1 per target",
+            "description": self.importance_description,
             "features": {n: {"sbp": self.importances["sbp"][i], "dbp": self.importances["dbp"][i]}
                          for i, n in enumerate(self.feature_names)},
         }
 
     importance_method: ClassVar[str] = "impurity_importance"
+    importance_description: ClassVar[str] = ("global importance learned in training (the same for every recording), "
+                                             "normalized to sum to 1 per target")
 
     # -- persistence ---------------------------------------------------------------------------------
 
@@ -208,8 +213,67 @@ class KatherineLightGBM(FeatureModel):
                              importance_type="gain", verbose=-1)
 
 
-# Not added (too costly for this app): Sophia's SVR (training time grows with the square of the rows, and
-# her 44 features take ~15 min to extract for the dataset) and Emily's Keras ResNet (needs a PyTorch port and
-# about an hour of CPU training).
+class DropMostlyMissing(BaseEstimator, TransformerMixin):
+    """Drops the columns missing in more than `max_missing` of the training rows (Sophia's column filter:
+    the dicrotic-notch features are found in only a few windows). Dropped columns get zero importance."""
+
+    def __init__(self, max_missing: float = 0.5):
+        self.max_missing = max_missing
+
+    def fit(self, X, y=None):
+        self.keep_ = np.isnan(np.asarray(X, dtype=float)).mean(axis=0) <= self.max_missing
+        return self
+
+    def transform(self, X):
+        return np.asarray(X, dtype=float)[:, self.keep_]
+
+
+class SophiaSVR(FeatureModel):
+    name = "svr_sophia"
+    display_name = "SVR (RBF kernel)"
+    feature_set = "sophia"
+    trained_by = "Sophia"
+    source = "origin/sophia, notebooks/svr_model.py; results in SVR-sophia/ on main"
+    changes = ("44 features recomputed on the cleaned standard window (scipy instead of NeuroKit); her tuned "
+               "settings are reused, not re-searched; 2 training windows per recording instead of 10 to keep "
+               "SVR training time (which grows with the square of the rows) to minutes.")
+    reported = {"sbp_mae": 13.12, "dbp_mae": 6.80, "data": "Part 1, own 80/20 split by recording"}
+    train_windows_per_recording = 2            # ~17k rows, close to the ~19k she trained on
+    importance_method = "permutation_importance"
+    importance_description = ("global permutation importance (increase in training-sample MAE when the feature is "
+                              "shuffled, negatives set to 0), the same for every recording, normalized to sum to 1 "
+                              "per target")
+    # her RandomizedSearchCV results (SVR-sophia/summary.md)
+    PARAMS: ClassVar[dict] = {"sbp": {"C": 291.5, "epsilon": 5, "gamma": 0.01},
+                              "dbp": {"C": 6.34, "epsilon": 1, "gamma": 0.05}}
+    PERMUTATION_ROWS: ClassVar[int] = 1000
+
+    def make_estimator(self, target):
+        # her pipeline: drop mostly-missing columns -> median imputation -> StandardScaler -> RBF SVR, per target
+        return make_pipeline(DropMostlyMissing(0.5), SimpleImputer(strategy="median"), StandardScaler(),
+                             SVR(kernel="rbf", cache_size=1000, **self.PARAMS[target]))
+
+    def fit(self, F, y):
+        self._fit_data = (np.asarray(F, dtype=np.float64), np.asarray(y, dtype=np.float64))
+        try:
+            return super().fit(F, y)
+        finally:
+            del self._fit_data
+
+    def _importances(self) -> dict:
+        # an RBF SVR has no built-in importance; like her notebook, use permutation importance
+        F, y = self._fit_data
+        rows = np.random.default_rng(SEED).choice(len(F), min(self.PERMUTATION_ROWS, len(F)), replace=False)
+        out = {}
+        for k, t in enumerate(TARGETS):
+            imp = permutation_importance(self.estimators[t], F[rows], y[rows, k], scoring="neg_mean_absolute_error",
+                                         n_repeats=3, random_state=SEED).importances_mean
+            imp = np.clip(np.nan_to_num(imp), 0, None)
+            out[t] = (imp / imp.sum() if imp.sum() > 0 else imp).tolist()
+        return out
+
+
+# Not added (too costly for this app): Emily's Keras ResNet (needs a PyTorch port and about an hour of CPU
+# training).
 TEAM_FEATURE_MODELS: list[type[FeatureModel]] = [CharisRandomForest, CharisAdaBoost, KatherineLightGBM,
-                                                 ZarwahRandomForest]
+                                                 ZarwahRandomForest, SophiaSVR]
