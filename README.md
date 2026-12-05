@@ -10,7 +10,7 @@ Estimating blood pressure from photoplethysmography (PPG) signals using machine 
 
 | Name           | GitHub Handle                                          | Contribution                                                            |
 |----------------|--------------------------------------------------------|-------------------------------------------------------------------------|
-| Claire Zhu     | [@czhu1231](https://github.com/czhu1231)               | exploratory data analysis (EDA), dataset documentation, results interpretation, application development      |
+| Claire Zhu     | [@czhu1231](https://github.com/czhu1231)               | Exploratory data analysis (EDA), feature engineering, results interpretation, application development      |
 | Katherine Shih | [@katherineShih113](https://github.com/katherineShih113) | Data preprocessing, feature engineering, data validation              |
 | Sri Lakshmi Anbarasan| [@srilakshmi-anbarasan](https://github.com/srilakshmi-anbarasan) | Data preprocessing, feature engineering, data validation|
 | Charis Xiong   | [@karrixxa](https://github.com/karrixxa)               | Data preprocessing, exploration, visualization, model evaluation        |
