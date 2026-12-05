@@ -2,13 +2,15 @@
 
 Estimating blood pressure from photoplethysmography (PPG) signals using machine learning — a Break Through Tech AI Studio project hosted by Microsoft.
 
+🔗 **Live demo:** [cufflessai.onrender.com](https://cufflessai.onrender.com/)
+
 ---
 
 ## 👥 Team Members
 
 | Name           | GitHub Handle                                          | Contribution                                                            |
 |----------------|--------------------------------------------------------|-------------------------------------------------------------------------|
-| Claire Zhu     | [@czhu1231](https://github.com/czhu1231)               | Data collection, exploratory data analysis (EDA), dataset documentation |
+| Claire Zhu     | [@czhu1231](https://github.com/czhu1231)               | exploratory data analysis (EDA), dataset documentation, results interpretation, application development      |
 | Katherine Shih | [@katherineShih113](https://github.com/katherineShih113) | Data preprocessing, feature engineering, data validation              |
 | Sri Lakshmi Anbarasan| [@srilakshmi-anbarasan](https://github.com/srilakshmi-anbarasan) | Data preprocessing, feature engineering, data validation|
 | Charis Xiong   | [@karrixxa](https://github.com/karrixxa)               | Data preprocessing, exploration, visualization, model evaluation        |
@@ -92,26 +94,85 @@ We used the **UCI Cuff-Less Blood Pressure Estimation dataset**, stored in four 
 
 ## 🧠 Model Development
 
-> 🚧 *In progress.* This section will cover:
-> - Model(s) used
-> - Feature selection and hyperparameter tuning
-> - Training setup (train/validation/test split, evaluation metrics, baseline)
+Each team member built a different model to predict systolic (SBP) and diastolic (DBP) blood pressure from short PPG windows. As a stretch goal, some models also took ECG as a second input. The full comparison is in [`notebooks/model_evaluation.ipynb`](notebooks/model_evaluation.ipynb).
+
+### Preprocessing
+
+- **Windowing:** recordings were cut into non-overlapping 5-second windows (625 samples). The PPG+ECG ResNet used 8-second windows (1,000 samples).
+- **Labels:** SBP and DBP are the medians of the ABP peaks and valleys in each window. ABP is used only to make labels and is never given to a model.
+- **Filtering:** we dropped windows with physiologically impossible labels: SBP outside 60–220 mmHg, DBP outside 30–130 mmHg, or a pulse pressure below 10 mmHg.
+- **Cleaning:** PPG and ECG were cleaned with NeuroKit2 for the feature-based models. The ResNets z-score each window so they learn waveform shape rather than amplitude.
+
+### Models
+
+| Model | Inputs | Features |
+|-------|--------|----------|
+| 1D ResNet (CNN) | PPG + ECG | Raw 8 s waveforms, 2 channels |
+| Random Forest | PPG + ECG | 68 handcrafted features (PPG, VPG/APG, pulse shape, ECG timing) |
+| **1D ResNet (CNN)** ⭐ | **PPG** | **Raw 5 s waveform, 1 channel** |
+| SVR (RBF kernel) | PPG | 44 PPG features (pulse shape, fiducial timings, derivatives) |
+| LightGBM | PPG + ECG | 12 statistical features (6 PPG + 6 ECG) |
+| AdaBoost | PPG + ECG | Same 68 features as the Random Forest |
+| Random Forest | PPG | 12 PPG features (heart rate, amplitude, statistics) |
+
+Features for the feature-based models were statistics of the PPG and its first and second derivatives (VPG and APG), heart rate and beat-to-beat variability, pulse amplitude, width and area, and, for the ECG models, R-peak timing and the delay between the ECG R-peak and the PPG peak. The ResNets learn their own features from the raw waveform.
+
+### Training Setup
+
+- **Train/test split:** by recording, not by window, so every model is tested on recordings it never saw during training (seed 42). Imputation and target scaling were fitted on training data only.
+- **Metrics:** MAE, RMSE, R², bias, error SD, and Bland–Altman limits of agreement.
+- **Baseline:** a naive model that always predicts the training-set average BP. MASE is model MAE divided by baseline MAE.
+- **Clinical standard:** AAMI / ISO 81060-2, which requires |bias| ≤ 5 mmHg and error SD ≤ 8 mmHg.
 
 ---
 
 ## 📈 Results & Key Findings
 
-> 🚧 *In progress.* This section will cover performance metrics (e.g., MAE/RMSE for systolic and diastolic BP), model comparisons, and fairness/explainability insights.
+### Overall Results (test set, mmHg)
+
+| Model | Inputs | SBP MAE | DBP MAE | SBP RMSE | DBP RMSE | SBP R² | DBP R² | SBP MASE | DBP MASE | AAMI (SBP / DBP) |
+|-------|--------|--------:|--------:|---------:|---------:|-------:|-------:|---------:|---------:|:----------------:|
+| ResNet-1D | PPG + ECG | **9.44** | **4.99** | **14.15** | **7.64** | – | – | 53% | 57% | Fail / **Pass** |
+| Random Forest | PPG + ECG | 9.91 | 5.34 | 14.36 | 8.21 | **0.63** | **0.59** | **51%** | **54%** | Fail / Fail |
+| **ResNet-1D** ⭐ | **PPG** | **12.12** | **6.25** | 16.90 | 9.51 | 0.43 | 0.34 | 66% | 69% | Fail / Fail |
+| SVR | PPG | 13.12 | 6.80 | 17.68 | 9.80 | 0.46 | 0.28 | 66% | 75% | Fail / Fail |
+| LightGBM | PPG + ECG | 13.38 | 6.83 | 17.33 | 9.13 | 0.39 | 0.30 | – | – | Fail / Fail |
+| AdaBoost | PPG + ECG | 13.65 | 7.59 | 17.68 | 10.43 | 0.44 | 0.33 | 70% | 77% | Fail / Fail |
+| Random Forest | PPG | 15.45 | 8.23 | 20.24 | 11.42 | 0.25 | 0.19 | 79% | 84% | Fail / Fail |
+
+⭐ = final model. A dash means that model didn't report the metric.
+
+### Final Model: 1D ResNet (PPG only)
+
+Our project focuses on estimating blood pressure from **PPG alone**, so we chose the **PPG-only 1D ResNet** as our final model: **12.12 mmHg MAE for SBP and 6.25 mmHg for DBP**.
+
+- It is our best PPG-only model, beating the SVR by 1.0 / 0.55 mmHg and the PPG-only Random Forest by 3.3 / 2.0 mmHg.
+- It matches how cuffless BP would be measured in practice: one 5-second PPG window in, SBP and DBP out, with no extra sensors. PPG is already recorded by smartwatches, fitness trackers and pulse oximeters, whereas continuous ECG needs skin electrodes and is rarely available outside a hospital.
+- 57% of its SBP predictions and 82% of its DBP predictions are within 10 mmHg. It puts readings in the correct AHA category 54% of the time.
+
+### Key Findings
+
+- **Every model beats the naive baseline.** The best models cut baseline error roughly in half (49% lower SBP MAE for the PPG+ECG Random Forest).
+- **Adding ECG helps (stretch goal).** The PPG+ECG ResNet had the lowest error of any model (9.44 / 4.99 mmHg) and is the only model to meet the AAMI standard on either target (DBP, SD 7.64 mmHg). Training the same models with and without ECG on the same windows lowered Random Forest MAE from 11.82 / 6.47 to 9.91 / 5.34 mmHg.
+- **Features matter as much as the model.** The same model type (Random Forest) ranked 2nd with 68 detailed features and last with 12 basic ones.
+- **Bias is small, but spread is large.** Every model's average error is within ±2 mmHg, but SBP error SD ranges from 14 to 20 mmHg, about double the AAMI limit of 8 mmHg.
+- **Predictions are squashed toward the average.** Low pressures are over-predicted and high pressures under-predicted (slope of predicted vs. actual about 0.5 for SBP). As a result, errors follow a U-shape: smallest in the Elevated and Stage 1 categories and largest at Low and Stage 2, the readings a BP monitor most needs to get right.
+- **Pulse shape is informative.** In the SVR, the most important features were the skew and kurtosis of the PPG's first derivative (VPG) and the APG statistics. In LightGBM, ECG summary statistics mattered most for SBP.
+
+### Limitations
+
+- None of the models is accurate enough for clinical use yet, mainly because of large SBP errors at very low and very high blood pressures.
+- The dataset has no patient IDs, so one patient may appear in several recordings, and results may be somewhat optimistic for new patients.
+- The data comes from ICU patients (MIMIC-II), whose signals may differ from those of healthy people wearing smartwatches.
 
 ---
 
 ## 🚀 Next Steps
 
-- [ ] Feature engineering
-- [ ] Model development and evaluation
-- [ ] Select final model
-- [ ] Extend analysis to dataset Parts 2–4
-- [ ] Document limitations and future directions
+- [ ] Improve the PPG-only model: feed handcrafted pulse-shape features into the ResNet, or ensemble it with another PPG model
+- [ ] Reduce squashing at BP extremes by re-weighting or oversampling Low and Stage 2 windows, or by calibrating predictions after training
+- [ ] Improve ECG timing features (the ECG-to-PPG delay is missing for about 63% of windows)
+- [ ] Validate on new patients from a different dataset, ideally with cuff measurements as the reference
 
 ---
 
